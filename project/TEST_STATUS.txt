@@ -1,0 +1,7 @@
+DAY 4 STUDENT STARTER - KNOWN BASELINE
+
+PASS - cmake configure and C++17 build of complete gateway/parser/SQLite skeleton.
+PASS - ctest Day 3 parser regression (1/1).
+PASS - original Day 3 TCP mock-authorizer regression: fragmented frames, persistent session, five simultaneous sessions.
+PASS - tools/init_database.py: creates the WAL SQLite database and exact schema.
+EXPECTED FAIL - Day 4 persistence tests. The supplied database.cpp deliberately throws TODO errors, and gateway persistence integration is student work.

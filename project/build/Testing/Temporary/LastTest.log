@@ -1,0 +1,19 @@
+Start testing: Dec 04 15:12 UTC
+----------------------------------------------------------
+1/1 Testing: parser_complete
+1/1 Test: parser_complete
+Command: "/workspace/project/build/test_parser"
+Directory: /workspace/project/build
+"parser_complete" start time: Dec 04 15:12 UTC
+Output:
+----------------------------------------------------------
+PASS: 57 DEs independently, combined 57-DE message, malformed inputs; 7604 assertions
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"parser_complete" end time: Dec 04 15:12 UTC
+"parser_complete" time elapsed: 00:00:00
+----------------------------------------------------------
+
+End testing: Dec 04 15:12 UTC
