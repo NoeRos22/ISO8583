@@ -1,2 +1,7 @@
 # VS Code settings
 .vscode/
+
+# Build
+project/build/
+src/build/
+build/

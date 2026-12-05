@@ -41,6 +41,25 @@ void decode_bitmap(const std::string& wire, std::size_t& cursor,
     }
 }
 
+std::string encode_bitmap(const Iso8583Parser::PresenceMap& present, unsigned first) {
+    constexpr char digits[] = "0123456789ABCDEF";
+    std::string result;
+    result.reserve(16);
+    for (unsigned nib = 0; nib < 16; ++nib) {
+        unsigned bits = 0;
+        for (unsigned bit = 0; bit < 4; ++bit)
+            if (present[first + nib * 4 + bit]) bits |= 8U >> bit;
+        result.push_back(digits[bits]);
+    }
+    return result;
+}
+
+void append_length(std::string& wire, std::size_t length, unsigned width) {
+    auto prefix = std::to_string(length);
+    wire.append(width - prefix.size(), '0');
+    wire += prefix;
+}
+
 } // namespace
 
 Iso8583Parser::Iso8583Parser(FieldTable fields)
@@ -182,6 +201,62 @@ ParsedMessage Iso8583Parser::parse(const std::string& payload) const {
     }
     if (offset != payload.size()) throw ParseError("trailing bytes after last DE");
     return message;
+}
+
+std::string Iso8583Parser::compose(const ParsedMessage& message) const {
+    if (message.mti.size() != 4 ||
+        !std::all_of(message.mti.begin(), message.mti.end(),
+                     [](char c) { return c >= '0' && c <= '9'; }))
+        throw ComposeError("invalid MTI");
+    if (message.present[0] || message.present[1])
+        throw ComposeError("reserved bitmap indices");
+
+    auto bits = message.present;
+    bool secondary = false;
+    std::size_t total = 20;
+    for (unsigned de = 2; de <= 128; ++de) {
+        if (!message.present[de]) continue;
+        const auto spec = fields_[de];
+        const auto size = message.fields[de].size();
+        if (spec.format == FieldFormat::unused)
+            throw ComposeError("unsupported data element");
+        if (spec.format == FieldFormat::fixed && size != spec.maximum)
+            throw ComposeError("incorrect fixed field length");
+        if (spec.format != FieldFormat::fixed && size > spec.maximum)
+            throw ComposeError("field exceeds maximum length");
+        unsigned width = 0;
+        switch (spec.format) {
+        case FieldFormat::llvar: width = 2; break;
+        case FieldFormat::lllvar: width = 3; break;
+        case FieldFormat::llllvar: width = 4; break;
+        default: break;
+        }
+        if ((width == 2 && size > 99) || (width == 3 && size > 999) ||
+            (width == 4 && size > 9999))
+            throw ComposeError("variable field length cannot be encoded");
+        if (de > 64) secondary = true;
+        total += size + width;
+    }
+    if (secondary) total += 16;
+    bits[1] = secondary;
+    std::string wire;
+    wire.reserve(total);
+    wire += message.mti;
+    wire += encode_bitmap(bits, 1);
+    if (secondary) wire += encode_bitmap(bits, 65);
+    for (unsigned de = 2; de <= 128; ++de) {
+        if (!message.present[de]) continue;
+        unsigned width = 0;
+        switch (fields_[de].format) {
+        case FieldFormat::llvar: width = 2; break;
+        case FieldFormat::lllvar: width = 3; break;
+        case FieldFormat::llllvar: width = 4; break;
+        default: break;
+        }
+        if (width) append_length(wire, message.fields[de].size(), width);
+        wire += message.fields[de];
+    }
+    return wire;
 }
 
 } // namespace payment_gateway

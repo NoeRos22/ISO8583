@@ -31,6 +31,11 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+class ComposeError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
 class Iso8583Parser {
 public:
     using FieldTable = std::array<FieldSpec, 129>;
@@ -79,6 +84,9 @@ public:
     // Return a complete ParsedMessage or throw ParseError; never return a
     // partially parsed message.
     ParsedMessage parse(const std::string& payload) const;
+
+    // Produce an ISO payload without its two-byte TCP length prefix.
+    std::string compose(const ParsedMessage& message) const;
 
 private:
     FieldTable fields_;

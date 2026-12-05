@@ -1,73 +1,41 @@
-# Week 10 Day 4 - SQL and relational database questions
+# Week 10 Day 5 – Written answers
 
-## 1. What is SQL injection? Explain the difference between the SQL statement and its bound parameter values, and why parameterized queries protect against this vulnerability.
+## 1. Why can a gateway reject a request locally while an upstream authorization remains necessary for allowed requests?
 
-**SQL injection** happens when untrusted input is pasted into the text of a SQL
-statement, so the input can change what the statement does. For example:
+The gateway's rules only check what is inside the message: the amount limit, the card
+number format (Luhn) and the merchant table. If one of them fails, the request can never
+succeed, so it is safe to reject it locally. Passing them does not mean the payment is
+valid: the gateway does not know the account's balance, status, PIN or fraud risk. Only
+the authorizer has that information, so a local pass means "may forward", not "approved".
 
-```cpp
-std::string sql = "SELECT * FROM users WHERE name = '" + input + "'";
-```
+## 2. Explain how backpressure differs from a transaction policy check.
 
-With the input `' OR 1=1 --`, the query becomes
-`... WHERE name = '' OR 1=1 --'`. The quote ends the string, `OR 1=1` is always
-true, and `--` comments out the rest, so every row is returned.
+Backpressure protects the gateway's resources. It depends on load: when work arrives
+faster than it can be handled, the gateway slows down or stops reading. The same request
+could be accepted later. A policy check is a business decision about one transaction
+(amount, card, merchant). It gives the same answer under any load and returns a response
+code such as 61, 14 or 03. In this gateway, backpressure means a session only reads more
+data after the previous data has been written; policy is `evaluate()`.
 
-- The **SQL statement** is the fixed command written by the developer, with
-  placeholders: `SELECT id FROM transactions WHERE stan = :stan AND rrn = :rrn`.
-- The **bound parameter values** are the data sent separately to fill those
-  placeholders, e.g. `bind(":stan", stan)`.
+## 3. Why should policy evaluation return an explicit result and reason instead of mixing database writes into every rule?
 
-A **parameterized query** is prepared (compiled) before any input is seen, so
-its structure is fixed. The input is then bound only as a value: quotes and
-keywords in it are plain characters, never SQL. A parameter cannot become a
-table name, a column or a keyword, so the attacker cannot change the query.
+A rule that only returns a decision and a reason is simple, predictable and easy to test.
+The session then saves the record, sends the reply and logs the event once, in one place.
+If each rule wrote to the database, one request could create duplicate or partial records,
+and the rules would depend on the database. The reason (for example `amount_limit`) also
+makes every decision easy to audit.
 
-## 2. Explain the purpose of a primary key and a foreign key in a relational database. Give an example of how each could be used in a transaction-processing system.
+## 4. What is the risk of treating an SQL lookup failure as "merchant not registered"?
 
-A **primary key** uniquely identifies each row; it must be unique and not NULL.
-Example: `transactions.id` identifies one payment operation, even when two
-operations share a merchant, an amount, or a STAN/RRN on different days.
+It hides a technical problem behind a false business answer. If the database is locked or
+missing, every valid merchant would be declined with 03, the records would show the wrong
+reason, and operators would not see that there is an outage. A lookup failure must be
+handled as "could not check": this gateway responds with 96 and never forwards the request
+or reports 03.
 
-A **foreign key** is a column that must match the primary key of a row in
-another table. It creates relationships between entities. Example:
-`transactions.terminal_id REFERENCES terminals(terminal_id)`, so a transaction
-cannot be recorded for an unknown terminal. 
+## 5. Why is a monotonic clock preferable to wall-clock time when measuring gateway latency?
 
-## 3. A transaction requires two related database updates, but the second one fails. Explain atomicity and how COMMIT and ROLLBACK preserve a consistent result.
-
-**Atomicity** means a transaction is all or nothing: either every change is
-saved, or none is.
-
-Example: approving a payment needs (1) an `UPDATE` of the status to
-`APPROVED` and (2) an `INSERT` of the `APPROVED` event. Both run after `BEGIN`,
-and their changes stay provisional until the transaction ends.
-
-- If both succeed, **COMMIT** makes both changes permanent at the same time.
-- If the second fails, **ROLLBACK** undoes every change since `BEGIN`,
-  including the first update.
-
-## 4. Two database clients read the same record and both attempt to update it. What is a lost update? Explain one database-level method of preventing it.
-
-A **lost update** happens when two clients read the same row, each computes a
-new value, and each writes it back. The second write silently overwrites the
-first.
-
-One way to prevent it is an **atomic conditional update**: include the
-expected current value in the `WHERE` clause and check how many rows changed.
-
-```sql
-UPDATE transactions SET status = 'APPROVED'
-WHERE id = :id AND status = 'PENDING';
-```
-
-## 5. A database contains millions of transaction records. Explain how an index can speed up searches by a transaction reference and date, and identify one cost of maintaining indexes.
-
-An **index** is a separate sorted structure that stores the
-indexed values with a pointer to each row, like the index at the back of a
-book. Without an index, a search such as
-`WHERE rrn = :rrn AND transaction_date = :day` must read every row (a full
-table scan), which is slow with millions of records.
-
-**Cost:** every `INSERT`, `DELETE`, and `UPDATE` of an indexed column must also
-update the index, which slows writes. Indexes also use extra storage.
+The wall clock can be changed while the program runs, for example by time synchronization
+or by an administrator. If it changes during a measurement, the elapsed time can be wrong
+or even negative. `std::chrono::steady_clock` only moves forward at a steady rate, so the
+difference between two readings is always a reliable duration.
