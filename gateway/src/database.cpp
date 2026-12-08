@@ -22,7 +22,7 @@ Database::Database(const std::string& filename) {
         db_=nullptr;
         throw DatabaseError("open database: "+err);
     }
-    sqlite_check(db_,sqlite3_busy_timeout(db_,400),"busy timeout");
+    sqlite_check(db_,sqlite3_busy_timeout(db_,1000),"busy timeout");
 }
 Database::~Database() noexcept {if(db_) (void)sqlite3_close(db_);}
 Statement Database::prepare(const std::string& sql) {

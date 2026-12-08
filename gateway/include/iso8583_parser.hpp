@@ -85,7 +85,6 @@ public:
     // partially parsed message.
     ParsedMessage parse(const std::string& payload) const;
 
-    // Produce an ISO payload without its two-byte TCP length prefix.
     std::string compose(const ParsedMessage& message) const;
 
 private:

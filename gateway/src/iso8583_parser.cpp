@@ -41,25 +41,6 @@ void decode_bitmap(const std::string& wire, std::size_t& cursor,
     }
 }
 
-std::string encode_bitmap(const Iso8583Parser::PresenceMap& present, unsigned first) {
-    constexpr char digits[] = "0123456789ABCDEF";
-    std::string result;
-    result.reserve(16);
-    for (unsigned nib = 0; nib < 16; ++nib) {
-        unsigned bits = 0;
-        for (unsigned bit = 0; bit < 4; ++bit)
-            if (present[first + nib * 4 + bit]) bits |= 8U >> bit;
-        result.push_back(digits[bits]);
-    }
-    return result;
-}
-
-void append_length(std::string& wire, std::size_t length, unsigned width) {
-    auto prefix = std::to_string(length);
-    wire.append(width - prefix.size(), '0');
-    wire += prefix;
-}
-
 } // namespace
 
 Iso8583Parser::Iso8583Parser(FieldTable fields)
@@ -203,60 +184,55 @@ ParsedMessage Iso8583Parser::parse(const std::string& payload) const {
     return message;
 }
 
-std::string Iso8583Parser::compose(const ParsedMessage& message) const {
-    if (message.mti.size() != 4 ||
-        !std::all_of(message.mti.begin(), message.mti.end(),
-                     [](char c) { return c >= '0' && c <= '9'; }))
-        throw ComposeError("invalid MTI");
-    if (message.present[0] || message.present[1])
-        throw ComposeError("reserved bitmap indices");
 
-    auto bits = message.present;
-    bool secondary = false;
-    std::size_t total = 20;
-    for (unsigned de = 2; de <= 128; ++de) {
-        if (!message.present[de]) continue;
-        const auto spec = fields_[de];
-        const auto size = message.fields[de].size();
-        if (spec.format == FieldFormat::unused)
-            throw ComposeError("unsupported data element");
-        if (spec.format == FieldFormat::fixed && size != spec.maximum)
-            throw ComposeError("incorrect fixed field length");
-        if (spec.format != FieldFormat::fixed && size > spec.maximum)
-            throw ComposeError("field exceeds maximum length");
-        unsigned width = 0;
-        switch (spec.format) {
-        case FieldFormat::llvar: width = 2; break;
-        case FieldFormat::lllvar: width = 3; break;
-        case FieldFormat::llllvar: width = 4; break;
-        default: break;
-        }
-        if ((width == 2 && size > 99) || (width == 3 && size > 999) ||
-            (width == 4 && size > 9999))
-            throw ComposeError("variable field length cannot be encoded");
-        if (de > 64) secondary = true;
-        total += size + width;
-    }
-    if (secondary) total += 16;
-    bits[1] = secondary;
-    std::string wire;
-    wire.reserve(total);
-    wire += message.mti;
-    wire += encode_bitmap(bits, 1);
-    if (secondary) wire += encode_bitmap(bits, 65);
-    for (unsigned de = 2; de <= 128; ++de) {
-        if (!message.present[de]) continue;
-        unsigned width = 0;
-        switch (fields_[de].format) {
-        case FieldFormat::llvar: width = 2; break;
-        case FieldFormat::lllvar: width = 3; break;
-        case FieldFormat::llllvar: width = 4; break;
-        default: break;
-        }
-        if (width) append_length(wire, message.fields[de].size(), width);
-        wire += message.fields[de];
-    }
-    return wire;
+namespace {
+bool day05_digits(const std::string& s) {
+    return std::all_of(s.begin(),s.end(),[](unsigned char c){return c>='0' && c<='9';});
 }
-
+std::string day05_bitmap(const Iso8583Parser::PresenceMap& present,unsigned first) {
+    static const char hex[]="0123456789ABCDEF";
+    std::string s;
+    for(unsigned n=0;n<16;++n) {
+        unsigned bits=0;
+        for(unsigned b=0;b<4;++b)if(present[first+n*4+b])bits|=(8U>>b);
+        s+=hex[bits];
+    }
+    return s;
+}
+void day05_length(std::string& output,std::size_t length,unsigned width) {
+    const std::string decimal=std::to_string(length);
+    output.append(width-decimal.size(),'0');
+    output+=decimal;
+}
+}
+std::string Iso8583Parser::compose(const ParsedMessage& msg) const {
+    if(msg.mti.size()!=4 || !day05_digits(msg.mti))throw ComposeError("invalid MTI");
+    if(msg.present[0] || msg.present[1])throw ComposeError("reserved data element");
+    auto bitmap=msg.present;
+    bool secondary=false;
+    for(unsigned de=2;de<=128;++de) {
+        if(!msg.present[de])continue;
+        const auto spec=fields_[de];
+        const std::size_t n=msg.fields[de].size();
+        if(spec.format==FieldFormat::unused)throw ComposeError("unsupported data element");
+        if(spec.format==FieldFormat::fixed && n!=spec.maximum)throw ComposeError("fixed length mismatch");
+        if(spec.format!=FieldFormat::fixed && n>spec.maximum)throw ComposeError("variable length too long");
+        if(spec.format==FieldFormat::llvar && n>99)throw ComposeError("LLVAR prefix overflow");
+        if(spec.format==FieldFormat::lllvar && n>999)throw ComposeError("LLLVAR prefix overflow");
+        if(spec.format==FieldFormat::llllvar && n>9999)throw ComposeError("LLLLVAR prefix overflow");
+        if(de>64)secondary=true;
+    }
+    bitmap[1]=secondary;
+    std::string output=msg.mti+day05_bitmap(bitmap,1);
+    if(secondary)output+=day05_bitmap(bitmap,65);
+    for(unsigned de=2;de<=128;++de) {
+        if(!msg.present[de])continue;
+        auto format=fields_[de].format;
+        if(format==FieldFormat::llvar)day05_length(output,msg.fields[de].size(),2);
+        else if(format==FieldFormat::lllvar)day05_length(output,msg.fields[de].size(),3);
+        else if(format==FieldFormat::llllvar)day05_length(output,msg.fields[de].size(),4);
+        output+=msg.fields[de];
+    }
+    return output;
+}
 } // namespace payment_gateway
